@@ -3,12 +3,15 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
+#include "host/ble_att.h"
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 #include "dashboard.h"
+#include "status_led.h"
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #define BLE_DEVICE_NAME "KriSHE-Carbon"
 #define BLE_SVC_UUID_16  0xFFE0
@@ -22,26 +25,54 @@ static uint8_t s_own_addr_type;
 
 static int ble_gap_event(struct ble_gap_event *event, void *arg);
 
+static float json_float(float value)
+{
+    return isfinite(value) ? value : 0.0f;
+}
+
+static int build_state_json(const device_state_t *st, uint16_t conn_handle,
+                            char buf[512])
+{
+    int len = snprintf(buf, 512,
+        "{\"state\":\"%s\",\"top\":%.2f,\"mid\":%.2f,\"bot\":%.2f,\"top_v\":%d,\"mid_v\":%d,\"bot_v\":%d,\"lat\":%.6f,\"lon\":%.6f,\"sat\":%u,\"utc\":%lld,\"rate\":%.2f,\"batch_id\":\"%s\",\"duration\":%lu,\"up\":%lu,\"top_valid\":%s,\"mid_valid\":%s,\"middle_valid\":%s,\"bot_valid\":%s,\"bottom_valid\":%s,\"top_open\":%s,\"mid_open\":%s,\"middle_open\":%s,\"bot_open\":%s,\"bottom_open\":%s}",
+        kiln_state_to_str(st->kiln_state), json_float(st->top_c),
+        json_float(st->middle_c), json_float(st->bottom_c),
+        st->top_valid ? 1 : 0, st->middle_valid ? 1 : 0, st->bottom_valid ? 1 : 0,
+        json_float(st->latitude), json_float(st->longitude), (unsigned int)st->satellites,
+        (long long)st->utc_epoch, json_float(st->top_rate), st->batch_id,
+        (unsigned long)st->session_duration_s, (unsigned long)st->uptime_s,
+        st->top_valid ? "true" : "false", st->middle_valid ? "true" : "false",
+        st->middle_valid ? "true" : "false", st->bottom_valid ? "true" : "false",
+        st->bottom_valid ? "true" : "false", st->top_open ? "true" : "false",
+        st->middle_open ? "true" : "false", st->middle_open ? "true" : "false",
+        st->bottom_open ? "true" : "false", st->bottom_open ? "true" : "false");
+    if (len < 0 || len >= 512) return -1;
+
+    uint16_t mtu = conn_handle == BLE_HS_CONN_HANDLE_NONE ? 23 : ble_att_mtu(conn_handle);
+    size_t max_len = mtu > 3 ? mtu - 3 : 20;
+    if ((size_t)len > max_len) {
+        len = snprintf(buf, 512,
+            "{\"state\":\"%s\",\"top\":%.2f,\"mid\":%.2f,\"bot\":%.2f,\"top_v\":%d,\"mid_v\":%d,\"bot_v\":%d,\"lat\":%.6f,\"lon\":%.6f,\"sat\":%u,\"utc\":%lld,\"rate\":%.2f,\"batch_id\":\"%s\",\"duration\":%lu,\"up\":%lu}",
+            kiln_state_to_str(st->kiln_state), json_float(st->top_c),
+            json_float(st->middle_c), json_float(st->bottom_c),
+            st->top_valid ? 1 : 0, st->middle_valid ? 1 : 0, st->bottom_valid ? 1 : 0,
+            json_float(st->latitude), json_float(st->longitude), (unsigned int)st->satellites,
+            (long long)st->utc_epoch, json_float(st->top_rate), st->batch_id,
+            (unsigned long)st->session_duration_s, (unsigned long)st->uptime_s);
+        if (len < 0 || len >= 512 || (size_t)len > max_len) return -1;
+    }
+    return len;
+}
+
 static int ble_chr_access(uint16_t conn_handle, uint16_t attr_handle,
                           struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
         device_state_t st = data_model_get_snapshot();
-        char buf[256];
-        snprintf(buf, sizeof(buf),
-                 "{\"state\":\"%s\",\"top\":%.2f,\"mid\":%.2f,\"bot\":%.2f,\"top_v\":%d,\"mid_v\":%d,\"bot_v\":%d,\"lat\":%.6f,\"lon\":%.6f,\"sat\":%u,\"utc\":%lld,\"rate\":%.2f,\"batch_id\":\"%s\",\"duration\":%lu,\"up\":%lu}",
-                 kiln_state_to_str(st.kiln_state),
-                 st.top_c, st.middle_c, st.bottom_c,
-                 st.top_valid ? 1 : 0, st.middle_valid ? 1 : 0, st.bottom_valid ? 1 : 0,
-                 st.latitude, st.longitude,
-                 (unsigned int)st.satellites,
-                 (long long)st.utc_epoch,
-                 st.top_rate,
-                 st.batch_id,
-                 (unsigned long)st.session_duration_s,
-                 (unsigned long)st.uptime_s);
-        os_mbuf_append(ctxt->om, buf, strlen(buf));
-        return 0;
+        char buf[512];
+        int len = build_state_json(&st, conn_handle, buf);
+        if (len < 0) return BLE_ATT_ERR_INSUFFICIENT_RES;
+        return os_mbuf_append(ctxt->om, buf, len) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     return 0;
 }
@@ -105,6 +136,7 @@ static void ble_advertise(void)
         return;
     }
     ESP_LOGI(TAG, "BLE advertising started: %s (Service: 0x%04X)", BLE_DEVICE_NAME, BLE_SVC_UUID_16);
+    status_led_set(STATUS_LED_ADVERTISING);
 }
 
 static int ble_gap_event(struct ble_gap_event *event, void *arg)
@@ -114,6 +146,7 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE Connect: status=%d", event->connect.status);
         if (event->connect.status == 0) {
             s_conn_handle = event->connect.conn_handle;
+            status_led_set(STATUS_LED_CONNECTED);
             /* Turn off Wi-Fi SoftAP and web server to reduce heat and save power while app is connected */
             wifi_stop_softap();
         } else {
@@ -124,6 +157,7 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "BLE Disconnect; reason=%d", event->disconnect.reason);
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        status_led_set(STATUS_LED_ADVERTISING);
         s_notify_enabled = false;
         /* Turn Wi-Fi back on when app disconnects so web dashboard remains accessible */
         wifi_resume_softap();
@@ -217,20 +251,8 @@ void ble_service_notify_state(const device_state_t *st)
         return;
     }
 
-    char buf[256];
-    int len = snprintf(buf, sizeof(buf),
-             "{\"state\":\"%s\",\"top\":%.2f,\"mid\":%.2f,\"bot\":%.2f,\"top_v\":%d,\"mid_v\":%d,\"bot_v\":%d,\"lat\":%.6f,\"lon\":%.6f,\"sat\":%u,\"utc\":%lld,\"rate\":%.2f,\"batch_id\":\"%s\",\"duration\":%lu,\"up\":%lu}",
-             kiln_state_to_str(st->kiln_state),
-             st->top_c, st->middle_c, st->bottom_c,
-             st->top_valid ? 1 : 0, st->middle_valid ? 1 : 0, st->bottom_valid ? 1 : 0,
-             st->latitude, st->longitude,
-             (unsigned int)st->satellites,
-             (long long)st->utc_epoch,
-             st->top_rate,
-             st->batch_id,
-             (unsigned long)st->session_duration_s,
-             (unsigned long)st->uptime_s);
-
+    char buf[512];
+    int len = build_state_json(st, s_conn_handle, buf);
     if (len > 0) {
         struct os_mbuf *om = ble_hs_mbuf_from_flat(buf, len);
         if (om) {

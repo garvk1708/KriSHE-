@@ -6,6 +6,9 @@
 #include "driver/gpio.h"
 #include "driver/uart.h"
 
+#define STATUS_LED_GPIO          GPIO_NUM_48
+#define STATUS_LED_BRIGHTNESS    32
+
 #ifdef __cplusplus
 extern "C" {
 #endif

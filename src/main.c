@@ -14,6 +14,7 @@
 #include "kiln_state.h"
 #include "data_model.h"
 #include "dashboard.h"
+#include "status_led.h"
 
 static const char *TAG = "MAIN";
 
@@ -197,6 +198,12 @@ static void state_task(void *pvParameters)
  * ------------------------------------------------------------------------- */
 void app_main(void)
 {
+    esp_err_t led_err = status_led_init();
+    if (led_err != ESP_OK) {
+        ESP_LOGW(TAG, "Status LED initialization failed: %s", esp_err_to_name(led_err));
+    } else {
+        status_led_set(STATUS_LED_BOOT);
+    }
     ESP_LOGI(TAG, "Booting %s (FW: v%s)...", DEVICE_NAME, FIRMWARE_VERSION);
 
     /* Initialize Non-Volatile Storage (NVS) for Wi-Fi and Bluetooth */
