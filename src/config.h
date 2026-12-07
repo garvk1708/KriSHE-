@@ -23,7 +23,7 @@ extern "C" {
 #define MAX6675_SO_PIN          GPIO_NUM_6   /* Shared SPI Serial Output (MISO) */
 #define MAX6675_TOP_CS_PIN      GPIO_NUM_7   /* Top Thermocouple Chip Select */
 #define MAX6675_MID_CS_PIN      GPIO_NUM_15  /* Middle Thermocouple Chip Select */
-#define MAX6675_BOT_CS_PIN      GPIO_NUM_16  /* Bottom Thermocouple Chip Select */
+#define MAX6675_BOT_CS_PIN      GPIO_NUM_4  /* Bottom Thermocouple Chip Select */
 
 /* Channel Hardware Enable Switches (Set to 0 if a probe is physically disconnected/broken) */
 #define MAX6675_ENABLE_TOP      1
@@ -32,8 +32,8 @@ extern "C" {
 
 /* L89HA GNSS UART */
 #define GNSS_UART_NUM           UART_NUM_2
-#define GNSS_UART_RX_PIN        GPIO_NUM_17  /* ESP32 RX <- L89HA TX */
-#define GNSS_UART_TX_PIN        GPIO_NUM_18  /* ESP32 TX -> L89HA RX */
+#define GNSS_UART_RX_PIN        GPIO_NUM_16  /* ESP32 RX <- L89HA TX */
+#define GNSS_UART_TX_PIN        GPIO_NUM_17  /* ESP32 TX -> L89HA RX */
 #define GNSS_UART_BAUD_RATE     9600         /* L89HA default baud */
 #define GNSS_UART_BUF_SIZE      2048
 

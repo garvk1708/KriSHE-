@@ -116,11 +116,11 @@ static void print_serial_diagnostics(const device_state_t *st)
     }
 
     if (st->bottom_open) {
-        printf("    BOTTOM (CS16): [ PROBE OPEN / DISCONNECTED ]\n");
+        printf("    BOTTOM (CS4):  [ PROBE OPEN / DISCONNECTED ]\n");
     } else if (!st->bottom_valid) {
-        printf("    BOTTOM (CS16): [ SENSOR FAULT ]\n");
+        printf("    BOTTOM (CS4):  [ SENSOR FAULT ]\n");
     } else {
-        printf("    BOTTOM (CS16): %6.2f °C  (%+0.2f °C/s)\n", st->bottom_c, st->bottom_rate);
+        printf("    BOTTOM (CS4):  %6.2f °C  (%+0.2f °C/s)\n", st->bottom_c, st->bottom_rate);
     }
 
     printf("------------------------------------------------------------------------\n");
