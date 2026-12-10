@@ -16,6 +16,18 @@ CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
 CONFIG_SW_COEXIST_ENABLE=y
 CONFIG_ESP32S3_WIFI_SW_COEXIST_ENABLE=y
 
+# Brownout Detector: Enabled at lowest threshold (Level 1) instead of disabled,
+# which prevents hard bus disconnects while tolerating dips down to 2.4V
+CONFIG_ESP_BROWNOUT_DET=y
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_1=y
+CONFIG_ESP_BROWNOUT_DET_LVL=1
+
+# Reduce RF peak power spike during calibration to protect USB / laptop power
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=y
+CONFIG_ESP_PHY_RF_CAL_PARTIAL=y
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=13
+CONFIG_ESP_PHY_MAX_TX_POWER=13
+
 # CPU Clock: 160MHz reduces thermal dissipation by ~30% compared to 240MHz
 CONFIG_ESP32S3_DEFAULT_CPU_FREQ_160=y
 CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=160
