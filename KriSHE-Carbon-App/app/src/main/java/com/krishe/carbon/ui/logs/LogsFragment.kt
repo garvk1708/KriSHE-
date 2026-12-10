@@ -1,3 +1,16 @@
+/*
+ * LogsFragment.kt  --  KriSHE Carbon Android app v2.0.0
+ *
+ * Session history viewer and CSV export coordinator.
+ *
+ * Features:
+ *  - Lists all recorded sessions with verification indicators and sample counts
+ *  - Telemetry preview dialog displaying raw & corrected readings and gap flags
+ *  - Direct CSV export of individual sessions to Downloads via CsvExporter
+ *
+ * File: app/src/main/java/com/krishe/carbon/ui/logs/LogsFragment.kt
+ */
+
 package com.krishe.carbon.ui.logs
 
 import android.os.Bundle
@@ -39,7 +52,6 @@ class LogsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        // Setup RecyclerView
         sessionAdapter = SessionAdapter(
             onExport = { session -> exportSession(session) },
             onViewData = { session -> showSessionDataPreview(session) }
@@ -47,7 +59,6 @@ class LogsFragment : Fragment() {
         binding.sessionList.layoutManager = LinearLayoutManager(requireContext())
         binding.sessionList.adapter = sessionAdapter
 
-        // Record button
         binding.btnRecord.setOnClickListener {
             if (viewModel.isRecording.value == true) {
                 viewModel.stopRecording()
@@ -56,7 +67,6 @@ class LogsFragment : Fragment() {
             }
         }
 
-        // Observe recording state and live sample count
         viewModel.isRecording.observe(viewLifecycleOwner) { recording ->
             binding.btnRecord.text = if (recording) getString(R.string.stop_recording) else getString(R.string.start_recording)
             binding.recordingLabel.visibility = if (recording) View.VISIBLE else View.GONE
@@ -68,14 +78,12 @@ class LogsFragment : Fragment() {
             }
         }
 
-        // Observe sessions
         viewModel.sessions.observe(viewLifecycleOwner) { sessions ->
             sessionAdapter.submitList(sessions)
             binding.emptyLogs.visibility = if (sessions.isEmpty()) View.VISIBLE else View.GONE
             binding.sessionList.visibility = if (sessions.isNotEmpty()) View.VISIBLE else View.GONE
         }
 
-        // Clear all
         binding.btnClearAll.setOnClickListener {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Clear All Data")
@@ -114,8 +122,9 @@ class LogsFragment : Fragment() {
                 "In progress..."
             }
 
-            dialogBinding.dialogSessionTitle.text = "Session #${session.id} Telemetry"
-            dialogBinding.dialogSampleCount.text = "${samples.size} Samples"
+            val gapCount = samples.count { it.isGap }
+            dialogBinding.dialogSessionTitle.text = "Session #${session.id} (${session.batchId})"
+            dialogBinding.dialogSampleCount.text = "${samples.size} Samples${if (gapCount > 0) " • $gapCount Gaps" else ""}"
             dialogBinding.dialogSessionSubtitle.text = "$startDateStr • Duration: $durationStr"
 
             val isF = mainActivity.settings.tempUnit == "F"
@@ -141,7 +150,7 @@ class LogsFragment : Fragment() {
                 return@launch
             }
 
-            val filename = CsvExporter.export(requireContext(), session.id, samples)
+            val filename = CsvExporter.export(requireContext(), session, samples)
             if (filename != null) {
                 Toast.makeText(requireContext(), "Exported: $filename", Toast.LENGTH_LONG).show()
             } else {
@@ -198,7 +207,8 @@ class LogsFragment : Fragment() {
                     "In progress…"
                 }
 
-                itemBinding.sessionDuration.text = "Duration: $duration  •  ${session.sampleCount} samples"
+                val batchLabel = if (session.batchId.isNotBlank() && session.batchId != "NONE") "Batch: ${session.batchId}  •  " else ""
+                itemBinding.sessionDuration.text = "$batchLabel$duration  •  ${session.sampleCount} samples"
                 itemBinding.btnViewData.setOnClickListener { onViewData(session) }
                 itemBinding.btnExport.setOnClickListener { onExport(session) }
                 itemBinding.root.setOnClickListener { onViewData(session) }
@@ -217,9 +227,10 @@ class LogsFragment : Fragment() {
             timeZone = TimeZone.getTimeZone("Asia/Kolkata")
         }
 
-        private fun formatTemp(tempC: Float, valid: Boolean): String {
-            if (!valid) return "—"
-            val display = if (isFahrenheit) (tempC * 9f / 5f) + 32f else tempC
+        private fun formatTemp(rawQdeg: Int?, offsetQdeg: Int, status: String): String {
+            if (rawQdeg == null || status != "OK") return if (status == "OPEN") "OPEN" else "—"
+            val tempC = (rawQdeg + offsetQdeg) / 4.0
+            val display = if (isFahrenheit) (tempC * 9.0 / 5.0) + 32.0 else tempC
             return String.format(Locale.US, "%.1f°", display)
         }
 
@@ -240,20 +251,22 @@ class LogsFragment : Fragment() {
             RecyclerView.ViewHolder(b.root) {
 
             fun bind(s: com.krishe.carbon.data.TelemetrySample, isEven: Boolean) {
-                if (isEven) {
+                if (s.isGap) {
+                    b.root.setBackgroundColor(android.graphics.Color.parseColor("#33FF9800"))
+                } else if (isEven) {
                     b.root.setBackgroundColor(android.graphics.Color.parseColor("#08FFFFFF"))
                 } else {
                     b.root.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 }
 
-                b.rowTime.text = timeFormat.format(Date(s.timestamp))
-                b.rowTop.text = formatTemp(s.topTemp, s.topValid)
-                b.rowMid.text = formatTemp(s.midTemp, s.midValid)
-                b.rowBot.text = formatTemp(s.botTemp, s.botValid)
-                b.rowState.text = s.state
+                b.rowTime.text = timeFormat.format(Date(s.phoneRxTimeMs))
+                b.rowTop.text = formatTemp(s.topRawQdeg, s.topOffsetQdeg, s.topStatus)
+                b.rowMid.text = formatTemp(s.midRawQdeg, s.midOffsetQdeg, s.midStatus)
+                b.rowBot.text = formatTemp(s.botRawQdeg, s.botOffsetQdeg, s.botStatus)
+                b.rowState.text = if (s.isGap) "GAP (+${s.missingSampleCount})" else s.state
 
-                if (s.gpsValid) {
-                    b.rowGps.text = String.format(Locale.US, "%.4f, %.4f", s.latitude, s.longitude)
+                if (s.latUdeg != null && s.lonUdeg != null) {
+                    b.rowGps.text = String.format(Locale.US, "%.4f, %.4f", s.latUdeg / 1_000_000.0, s.lonUdeg / 1_000_000.0)
                     b.rowGps.setTextColor(androidx.core.content.ContextCompat.getColor(itemView.context, R.color.accent_ok))
                 } else {
                     b.rowGps.text = "NO FIX"

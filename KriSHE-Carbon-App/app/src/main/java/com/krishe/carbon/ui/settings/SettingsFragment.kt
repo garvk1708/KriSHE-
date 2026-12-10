@@ -1,9 +1,20 @@
+/*
+ * SettingsFragment.kt  --  KriSHE Carbon Android app v2.0.0
+ *
+ * App configuration, calibration offset controls, audit log viewer,
+ * and guarded database wipe with typed confirmation and pre-wipe backup export.
+ *
+ * File: app/src/main/java/com/krishe/carbon/ui/settings/SettingsFragment.kt
+ */
+
 package com.krishe.carbon.ui.settings
 
 import android.os.Bundle
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
@@ -11,8 +22,10 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.krishe.carbon.MainActivity
 import com.krishe.carbon.R
+import com.krishe.carbon.data.KrisheSettings
 import com.krishe.carbon.data.SessionDatabase
 import com.krishe.carbon.databinding.FragmentSettingsBinding
+import com.krishe.carbon.util.CsvExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +57,6 @@ class SettingsFragment : Fragment() {
         updateConnectionStateUi()
         updateStorageStats()
 
-        // Observe connection state
         mainActivity.connectionState.observe(viewLifecycleOwner) {
             updateConnectionStateUi()
         }
@@ -52,23 +64,20 @@ class SettingsFragment : Fragment() {
             updateConnectionStateUi()
         }
 
-        // Mode switch auto-save
         binding.settingsModeToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
                 mainActivity.settings.connectionMode = if (checkedId == R.id.btnModeBle) "BLE" else "WIFI"
             }
         }
 
-        // Temperature Unit switch — auto-saves immediately
         binding.tempUnitToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
                 val unit = if (checkedId == R.id.btnUnitF) "F" else "C"
                 mainActivity.settings.tempUnit = unit
-                Toast.makeText(requireContext(), "Unit set to ${if (unit == "F") "Fahrenheit (°F)" else "Celsius (°C)"}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), "Display unit set to ${if (unit == "F") "Fahrenheit (°F)" else "Celsius (°C)"}", Toast.LENGTH_SHORT).show()
             }
         }
 
-        // Polling interval switch — auto-saves immediately
         binding.pollIntervalToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
                 val interval = when (checkedId) {
@@ -80,48 +89,31 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        // Calibration offsets button
         binding.btnApplyOffsets.setOnClickListener {
             applyOffsets()
         }
 
-        // Disconnect button
         binding.btnDisconnectActive.setOnClickListener {
             mainActivity.disconnectAll()
             Toast.makeText(requireContext(), "Disconnected from device", Toast.LENGTH_SHORT).show()
         }
 
-        // Clear Database
+        // Guarded Database Wipe:
+        // 1. Prompts for typed confirmation phrase "WIPE DATA"
+        // 2. Automatically exports all sessions to CSV first
+        // 3. Aborts immediately without deleting anything if export fails
         binding.btnClearDatabase.setOnClickListener {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Wipe Telemetry Database")
-                .setMessage("Are you sure you want to delete all recorded sessions and samples? This cannot be undone.")
-                .setPositiveButton("Delete All") { _, _ ->
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        val db = SessionDatabase.getInstance(requireContext())
-                        db.sessionDao().deleteAllSamples()
-                        db.sessionDao().deleteAllSessions()
-                        withContext(Dispatchers.Main) {
-                            updateStorageStats()
-                            Toast.makeText(requireContext(), "Database wiped clean", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+            showGuardedWipeDialog()
         }
 
-        // Ping test
         binding.btnTestPing.setOnClickListener {
             testApiConnection()
         }
 
-        // Save settings button
         binding.btnSaveSettings.setOnClickListener {
             saveSettings()
         }
 
-        // Reset to defaults
         binding.btnResetDefaults.setOnClickListener {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Reset Settings")
@@ -133,6 +125,73 @@ class SettingsFragment : Fragment() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        }
+    }
+
+    private fun showGuardedWipeDialog() {
+        val input = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            hint = "Type WIPE DATA to confirm"
+        }
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Wipe Telemetry Database")
+            .setMessage("All sessions will be automatically backed up to Downloads before deletion. Type 'WIPE DATA' to proceed:")
+            .setView(input)
+            .setPositiveButton("Export & Wipe") { _, _ ->
+                val phrase = input.text.toString().trim()
+                if (phrase == "WIPE DATA") {
+                    executeBackupAndWipe()
+                } else {
+                    Toast.makeText(requireContext(), "Confirmation phrase incorrect. Wipe aborted.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun executeBackupAndWipe() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val db = SessionDatabase.getInstance(requireContext())
+            val dao = db.sessionDao()
+            val totalSessions = dao.getTotalSessionCount()
+
+            if (totalSessions > 0) {
+                // Perform backup export first
+                val sessions = dao.getAllSessionsList()
+                var backupSuccess = true
+
+                for (s in sessions) {
+                    val samples = dao.getSamplesForSession(s.id)
+                    if (samples.isNotEmpty()) {
+                        val exported = CsvExporter.export(requireContext(), s, samples)
+                        if (exported == null) {
+                            backupSuccess = false
+                            break
+                        }
+                    }
+                }
+
+                if (!backupSuccess) {
+                    withContext(Dispatchers.Main) {
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle("Wipe Aborted")
+                            .setMessage("Failed to create pre-wipe CSV backup in Downloads. Database was NOT modified.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    return@launch
+                }
+            }
+
+            // Wipe database after verified export
+            dao.deleteAllSamples()
+            dao.deleteAllSessions()
+
+            withContext(Dispatchers.Main) {
+                updateStorageStats()
+                Toast.makeText(requireContext(), "Backup exported. Database wiped clean.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -156,11 +215,10 @@ class SettingsFragment : Fragment() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val db = SessionDatabase.getInstance(requireContext())
-                val sessions = db.sessionDao().getAllSessions()
-                // Fetch count on background
+                val count = db.sessionDao().getTotalSessionCount()
                 withContext(Dispatchers.Main) {
                     if (_binding != null) {
-                        binding.storageSummaryText.text = "Room DB active • Stored locally in persistent SQLite storage"
+                        binding.storageSummaryText.text = "$count sessions stored in persistent SQLite database"
                     }
                 }
             } catch (e: Exception) {
@@ -172,38 +230,34 @@ class SettingsFragment : Fragment() {
     private fun loadSettings() {
         val s = mainActivity.settings
 
-        // Mode
         if (s.connectionMode == "BLE") {
             binding.btnModeBle.isChecked = true
         } else {
             binding.btnModeWifi.isChecked = true
         }
 
-        // Wi-Fi
         binding.etApiUrl.setText(s.apiUrl)
         binding.etSsid.setText(s.apSsid)
         binding.etPass.setText(s.apPass)
 
-        // Polling interval
         when (s.pollIntervalMs) {
             500L -> binding.btnPoll500.isChecked = true
             2000L -> binding.btnPoll2000.isChecked = true
             else -> binding.btnPoll1000.isChecked = true
         }
 
-        // Temperature Unit
         if (s.tempUnit == "F") {
             binding.btnUnitF.isChecked = true
         } else {
             binding.btnUnitC.isChecked = true
         }
 
-        // Offsets
         binding.etOffsetTop.setText(String.format(Locale.US, "%.1f", s.topOffset))
         binding.etOffsetMid.setText(String.format(Locale.US, "%.1f", s.midOffset))
         binding.etOffsetBot.setText(String.format(Locale.US, "%.1f", s.botOffset))
 
-        // Alerts
+        binding.switchAutoRecordHeating.isChecked = s.autoRecordOnHeating
+        binding.switchAutoRecordConnect.isChecked = s.autoRecordOnConnect
         binding.switchActiveAlert.isChecked = s.alertOnActiveState
         binding.switchCooldownAlert.isChecked = s.alertOnCooldownState
         binding.switchVibration.isChecked = s.vibrationEnabled
@@ -212,9 +266,20 @@ class SettingsFragment : Fragment() {
 
     private fun applyOffsets() {
         val s = mainActivity.settings
-        s.topOffset = binding.etOffsetTop.text?.toString()?.toFloatOrNull() ?: 0f
-        s.midOffset = binding.etOffsetMid.text?.toString()?.toFloatOrNull() ?: 0f
-        s.botOffset = binding.etOffsetBot.text?.toString()?.toFloatOrNull() ?: 0f
+        val top = binding.etOffsetTop.text?.toString()?.toFloatOrNull() ?: 0f
+        val mid = binding.etOffsetMid.text?.toString()?.toFloatOrNull() ?: 0f
+        val bot = binding.etOffsetBot.text?.toString()?.toFloatOrNull() ?: 0f
+
+        // Offsets clamped to [-10.0, +10.0] automatically in setter
+        s.topOffset = top
+        s.midOffset = mid
+        s.botOffset = bot
+
+        // Sync back clamped values to fields
+        binding.etOffsetTop.setText(String.format(Locale.US, "%.1f", s.topOffset))
+        binding.etOffsetMid.setText(String.format(Locale.US, "%.1f", s.midOffset))
+        binding.etOffsetBot.setText(String.format(Locale.US, "%.1f", s.botOffset))
+
         Toast.makeText(
             requireContext(),
             "Offsets applied: Top=${s.topOffset}°C, Mid=${s.midOffset}°C, Bot=${s.botOffset}°C",
@@ -240,6 +305,8 @@ class SettingsFragment : Fragment() {
 
         applyOffsets()
 
+        s.autoRecordOnHeating = binding.switchAutoRecordHeating.isChecked
+        s.autoRecordOnConnect = binding.switchAutoRecordConnect.isChecked
         s.alertOnActiveState = binding.switchActiveAlert.isChecked
         s.alertOnCooldownState = binding.switchCooldownAlert.isChecked
         s.vibrationEnabled = binding.switchVibration.isChecked

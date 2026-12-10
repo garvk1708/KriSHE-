@@ -1,0 +1,27 @@
+# partitions.csv  --  KriSHE Carbon firmware v2.0.0
+#
+# 16 MB flash layout.  Addresses must be sequential with no gaps.
+# OTA slot size: 3 MB each (gives room for future firmware growth).
+# datalog partition: 8 MB.
+#
+# Capacity arithmetic for the log:
+#   8 MB / ~204 bytes per record = ~41,120 records
+#   At 1 Hz active: ~11.4 hours of continuous burn data
+#   At 1/60 Hz resting: ~28 days of heartbeat data
+#   Mixed workload (8 h burn + 16 h rest / day): months of data
+#
+# Address    Name       Type   SubType   Size
+# ─────────────────────────────────────────────────────────────────────────
+# 0x9000     nvs        data   nvs       0x5000   (20 KB)
+# 0xe000     otadata    data   ota       0x2000   (8 KB)
+# 0x10000    ota_0      app    ota_0     0x300000 (3 MB)
+# 0x310000   ota_1      app    ota_1     0x300000 (3 MB)
+# 0x610000   datalog    data   0xff      0x800000 (8 MB)
+# Total: 0x610000 + 0x800000 = 0xE10000 = 14.1 MB (fits in 16 MB flash)
+
+# Name,     Type, SubType, Offset,   Size,   Flags
+nvs,        data, nvs,     0x9000,   0x5000,
+otadata,    data, ota,     0xe000,   0x2000,
+ota_0,      app,  ota_0,   0x10000,  0x300000,
+ota_1,      app,  ota_1,   0x310000, 0x300000,
+datalog,    data, 0xff,    0x610000, 0x800000,

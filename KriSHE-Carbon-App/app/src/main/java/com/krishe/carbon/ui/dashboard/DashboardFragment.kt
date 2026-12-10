@@ -1,8 +1,26 @@
+/*
+ * DashboardFragment.kt  --  KriSHE Carbon Android app v2.0.0
+ *
+ * Real-time monitoring dashboard displaying:
+ *  - Per-channel sensor status (OK, OPEN, FAULT, SATURATED, STALE)
+ *  - Data quality warning banner (GNSS time invalid, session DEGRADED)
+ *  - Connection health indicators (last packet age, missing samples)
+ *  - Firmware state-driven alerts (no client-side 60°C temperature triggers)
+ *  - Hardware-accelerated temperature curve canvas
+ *
+ * File: app/src/main/java/com/krishe/carbon/ui/dashboard/DashboardFragment.kt
+ */
+
 package com.krishe.carbon.ui.dashboard
 
+import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +28,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import com.krishe.carbon.MainActivity
 import com.krishe.carbon.R
+import com.krishe.carbon.data.RecordingManager
 import com.krishe.carbon.data.TelemetryData
 import com.krishe.carbon.databinding.FragmentDashboardBinding
 import java.text.SimpleDateFormat
@@ -37,8 +56,8 @@ class DashboardFragment : Fragment() {
         timeZone = TimeZone.getTimeZone("Asia/Kolkata")
     }
 
-    private var latestGpsEpoch: Long = 0L
-    private var connectionStartTime: Long = 0L
+    private var lastObservedState: String = "IDLE"
+    private var lastPacketTimeMs: Long = 0L
 
     private val clockRunnable = object : Runnable {
         override fun run() {
@@ -46,6 +65,19 @@ class DashboardFragment : Fragment() {
                 val now = Date()
                 binding.istTimeValue.text = istTimeFormat.format(now)
                 binding.istDateValue.text = istDateFormat.format(now)
+
+                // Update packet age
+                if (lastPacketTimeMs > 0) {
+                    val ageSec = (System.currentTimeMillis() - lastPacketTimeMs) / 1000
+                    if (ageSec > 5) {
+                        binding.chartStatsLabel.text = "STALE DATA (${ageSec}s ago)"
+                        binding.chartStatsLabel.setTextColor(ContextCompat.getColor(requireContext(), R.color.accent_err))
+                    } else {
+                        val isF = mainActivity.settings.tempUnit == "F"
+                        binding.chartStatsLabel.text = if (isF) "1 Hz Stream • °F" else "1 Hz Stream • °C"
+                        binding.chartStatsLabel.setTextColor(ContextCompat.getColor(requireContext(), R.color.md_on_surface_variant))
+                    }
+                }
             }
             clockHandler.postDelayed(this, 1000L)
         }
@@ -58,9 +90,6 @@ class DashboardFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
-        // NOTE: The IST clock is started in onResume() and stopped in onPause()
-        // to keep it lifecycle-correct and prevent double-ticking.
 
         // Quick jump back to Scanner/Devices
         binding.btnQuickScanner.setOnClickListener {
@@ -81,14 +110,43 @@ class DashboardFragment : Fragment() {
             binding.tempChart.showBot = isChecked
         }
 
-        // Observe live telemetry from the main activity
+        // Observe live telemetry
         mainActivity.telemetryLive.observe(viewLifecycleOwner) { data ->
             updateDashboard(data)
+        }
+
+        // Observe gap detection and flash recovery progress
+        RecordingManager.gapDetected.observe(viewLifecycleOwner) { missingCount ->
+            if (missingCount != null && missingCount > 0) {
+                if (RecordingManager.isBackfilling.value != true) {
+                    binding.chartStatsLabel.text = "GAP: $missingCount missing samples detected"
+                    binding.chartStatsLabel.setTextColor(ContextCompat.getColor(requireContext(), R.color.accent_warn))
+                }
+            } else if (RecordingManager.isBackfilling.value != true) {
+                binding.chartStatsLabel.text = "1 Hz Stream"
+                binding.chartStatsLabel.setTextColor(ContextCompat.getColor(requireContext(), R.color.accent_ok))
+            }
+        }
+
+        RecordingManager.backfillStatus.observe(viewLifecycleOwner) { status ->
+            if (status.isNotBlank()) {
+                binding.chartStatsLabel.text = status
+                val isDone = status.startsWith("Recovered")
+                binding.chartStatsLabel.setTextColor(
+                    ContextCompat.getColor(
+                        requireContext(),
+                        if (isDone) R.color.accent_ok else R.color.accent_warn
+                    )
+                )
+            }
         }
     }
 
     private fun updateDashboard(data: TelemetryData) {
-        val ctx = requireContext()
+        if (_binding == null) return
+        val ctx = context ?: return
+        lastPacketTimeMs = System.currentTimeMillis()
+
         val colorOk = ContextCompat.getColor(ctx, R.color.accent_ok)
         val colorErr = ContextCompat.getColor(ctx, R.color.accent_err)
         val colorWarn = ContextCompat.getColor(ctx, R.color.accent_warn)
@@ -98,149 +156,213 @@ class DashboardFragment : Fragment() {
         val midOff = mainActivity.settings.midOffset
         val botOff = mainActivity.settings.botOffset
 
-        val topCalibrated = data.topTemp + topOff
-        val midCalibrated = data.midTemp + midOff
-        val botCalibrated = data.botTemp + botOff
+        // Temperatures in Celsius (raw + offset) or null
+        val topCalibrated = data.topCelsius()?.let { (it + topOff).toFloat() }
+        val midCalibrated = data.midCelsius()?.let { (it + midOff).toFloat() }
+        val botCalibrated = data.botCelsius()?.let { (it + botOff).toFloat() }
 
-        // Push live sample to the canvas chart
+        // Feed sample to chart view (nulls render as broken lines, not 0)
         binding.tempChart.addSample(
-            top = topCalibrated,
-            mid = midCalibrated,
-            bot = botCalibrated,
-            topValid = data.topValid && !data.topOpen,
-            midValid = data.midValid && !data.midOpen,
-            botValid = data.botValid && !data.botOpen,
+            top = if (data.topStatus == "OK") topCalibrated else null,
+            mid = if (data.midStatus == "OK") midCalibrated else null,
+            bot = if (data.botStatus == "OK") botCalibrated else null,
             fahrenheit = isF
         )
-        binding.chartStatsLabel.text = if (isF) "1 Hz Stream • °F" else "1 Hz Stream • °C"
 
-        // Realtime IST Clock Source Indicator
-        if (data.gpsValid && data.utcEpoch > 0) {
-            latestGpsEpoch = data.utcEpoch
-            binding.istSyncSource.text = "GPS ATOMIC SYNC"
+        // ── Realtime IST Clock / GNSS atomic sync indicator ──
+        if (data.timeSource == "GNSS_UTC" && data.utcEpochMs > 0) {
+            binding.istSyncSource.text = "GNSS ATOMIC SYNC"
             binding.istSyncSource.setTextColor(colorOk)
-
-            // Format GPS time in IST
-            val gpsDate = Date(data.utcEpoch * 1000L)
+            val gpsDate = Date(data.utcEpochMs)
             binding.gnssTimeIst.text = "${istGpsFormat.format(gpsDate)} IST"
-        } else {
-            binding.istSyncSource.text = "DEVICE CLOCK"
+        } else if (data.timeSource == "RECONSTRUCTED") {
+            binding.istSyncSource.text = "RECONSTRUCTED TIME"
             binding.istSyncSource.setTextColor(colorWarn)
-            binding.gnssTimeIst.text = if (data.gpsValid) "Syncing..." else "Searching..."
+            binding.gnssTimeIst.text = "Reconstructed"
+        } else {
+            binding.istSyncSource.text = "NO TIME FIX"
+            binding.istSyncSource.setTextColor(colorErr)
+            binding.gnssTimeIst.text = "Searching..."
         }
 
         fun fmt(c: Float) = if (isF) String.format(Locale.US, "%.1f °F", (c * 9f / 5f) + 32f) else String.format(Locale.US, "%.1f °C", c)
 
-        // TOP Temperature
-        if (data.topOpen) {
-            binding.topValue.text = "OPEN"
-            binding.topStatus.text = "DISCONNECTED"
-            binding.topStatus.setTextColor(colorErr)
-        } else if (data.topValid) {
-            binding.topValue.text = fmt(topCalibrated)
-            binding.topStatus.text = if (topOff != 0f) String.format(Locale.US, "CAL (%+.1f°)", topOff) else getString(R.string.sensor_ok)
-            binding.topStatus.setTextColor(colorOk)
-        } else {
-            binding.topValue.text = "—"
-            binding.topStatus.text = getString(R.string.sensor_fault)
-            binding.topStatus.setTextColor(colorErr)
-        }
+        // ── Per-Channel Status Handling (OK, OPEN, FAULT, SATURATED, STALE) ──
+        renderProbeStatus(
+            status = data.topStatus,
+            calibratedVal = topCalibrated,
+            offset = topOff,
+            valueView = binding.topValue,
+            statusView = binding.topStatus,
+            colorOk = colorOk,
+            colorErr = colorErr,
+            colorWarn = colorWarn,
+            fmt = ::fmt
+        )
 
-        // MIDDLE Temperature
-        if (data.midOpen) {
-            binding.midValue.text = "OPEN"
-            binding.midStatus.text = "DISCONNECTED"
-            binding.midStatus.setTextColor(colorErr)
-        } else if (data.midValid) {
-            binding.midValue.text = fmt(midCalibrated)
-            binding.midStatus.text = if (midOff != 0f) String.format(Locale.US, "CAL (%+.1f°)", midOff) else getString(R.string.sensor_ok)
-            binding.midStatus.setTextColor(colorOk)
-        } else {
-            binding.midValue.text = "—"
-            binding.midStatus.text = getString(R.string.sensor_fault)
-            binding.midStatus.setTextColor(colorErr)
-        }
+        renderProbeStatus(
+            status = data.midStatus,
+            calibratedVal = midCalibrated,
+            offset = midOff,
+            valueView = binding.midValue,
+            statusView = binding.midStatus,
+            colorOk = colorOk,
+            colorErr = colorErr,
+            colorWarn = colorWarn,
+            fmt = ::fmt
+        )
 
-        // BOTTOM Temperature
-        if (data.botOpen) {
-            binding.botValue.text = "OPEN"
-            binding.botStatus.text = "DISCONNECTED"
-            binding.botStatus.setTextColor(colorErr)
-        } else if (data.botValid) {
-            binding.botValue.text = fmt(botCalibrated)
-            binding.botStatus.text = if (botOff != 0f) String.format(Locale.US, "CAL (%+.1f°)", botOff) else getString(R.string.sensor_ok)
-            binding.botStatus.setTextColor(colorOk)
-        } else {
-            binding.botValue.text = "—"
-            binding.botStatus.text = getString(R.string.sensor_fault)
-            binding.botStatus.setTextColor(colorErr)
-        }
+        renderProbeStatus(
+            status = data.botStatus,
+            calibratedVal = botCalibrated,
+            offset = botOff,
+            valueView = binding.botValue,
+            statusView = binding.botStatus,
+            colorOk = colorOk,
+            colorErr = colorErr,
+            colorWarn = colorWarn,
+            fmt = ::fmt
+        )
 
-
-
-        // Kiln State
+        // ── Kiln State & Firmware State Alert Trigger ──
         binding.kilnStateChip.text = data.state
         val chipBgColor = when (data.state) {
             "ACTIVE" -> R.color.accent_err
             "PREHEATING" -> R.color.accent_warn
             "COOLDOWN" -> R.color.md_primary_container
             "COMPLETE" -> R.color.accent_ok
-            "RESTING" -> R.color.md_surface_variant
             else -> R.color.md_surface_variant
         }
         binding.kilnStateChip.setChipBackgroundColorResource(chipBgColor)
 
-        // GNSS
-        if (data.gpsValid) {
+        // State change alerts (strictly driven by firmware state machine, NOT a separate 60°C check)
+        if (data.state != lastObservedState) {
+            handleStateChangeAlert(data.state)
+            lastObservedState = data.state
+        }
+
+        // ── GNSS Coordinates & Quality ──
+        if (data.latUdeg != null && data.lonUdeg != null) {
             binding.gnssFix.text = getString(R.string.gps_fixed)
             binding.gnssFix.setTextColor(colorOk)
-            binding.gnssLat.text = String.format("%.6f", data.latitude)
-            binding.gnssLon.text = String.format("%.6f", data.longitude)
+            binding.gnssLat.text = String.format(Locale.US, "%.6f", data.latDecimal())
+            binding.gnssLon.text = String.format(Locale.US, "%.6f", data.lonDecimal())
         } else {
             binding.gnssFix.text = getString(R.string.gps_searching)
             binding.gnssFix.setTextColor(colorWarn)
             binding.gnssLat.text = "—"
             binding.gnssLon.text = "—"
         }
-        binding.gnssSat.text = data.satellites.toString()
+        binding.gnssSat.text = "${data.satellites} sats"
 
-        // Uptime (Prioritize ESP32 hardware uptime, fallback to active session duration)
-        if (connectionStartTime == 0L) {
-            connectionStartTime = System.currentTimeMillis()
-        }
-        val uptimeSecs = if (data.uptime > 0) {
-            data.uptime
-        } else if (data.batchDuration > 0) {
-            data.batchDuration
-        } else {
-            maxOf(0L, (System.currentTimeMillis() - connectionStartTime) / 1000L)
-        }
+        // ── System Uptime ──
+        val uptimeSecs = data.uptime
         val hours = uptimeSecs / 3600
         val mins = (uptimeSecs % 3600) / 60
         val secs = uptimeSecs % 60
         binding.uptimeValue.text = if (hours > 0) {
-            String.format("%dh %02dm %02ds", hours, mins, secs)
+            String.format(Locale.US, "%dh %02dm %02ds", hours, mins, secs)
         } else if (mins > 0) {
-            String.format("%dm %02ds", mins, secs)
+            String.format(Locale.US, "%dm %02ds", mins, secs)
         } else {
             "${secs}s"
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        // Stop the clock tick while the fragment is not visible.
-        // This prevents accumulated postDelayed calls causing double-ticking
-        // when the fragment comes back into view, which is the root cause of
-        // the time display fluctuation the user observes.
-        clockHandler.removeCallbacks(clockRunnable)
+    private fun renderProbeStatus(
+        status: String,
+        calibratedVal: Float?,
+        offset: Float,
+        valueView: android.widget.TextView,
+        statusView: android.widget.TextView,
+        colorOk: Int,
+        colorErr: Int,
+        colorWarn: Int,
+        fmt: (Float) -> String
+    ) {
+        when (status) {
+            "OK" -> {
+                if (calibratedVal != null) {
+                    valueView.text = fmt(calibratedVal)
+                    statusView.text = if (offset != 0f) String.format(Locale.US, "CAL (%+.1f°)", offset) else "OK"
+                    statusView.setTextColor(colorOk)
+                } else {
+                    valueView.text = "—"
+                    statusView.text = "FAULT"
+                    statusView.setTextColor(colorErr)
+                }
+            }
+            "OPEN" -> {
+                valueView.text = "OPEN"
+                statusView.text = "DISCONNECTED"
+                statusView.setTextColor(colorErr)
+            }
+            "FAULT", "BUS_FAULT" -> {
+                valueView.text = "—"
+                statusView.text = "FAULT"
+                statusView.setTextColor(colorErr)
+            }
+            "SATURATED" -> {
+                valueView.text = "OVER"
+                statusView.text = "SATURATED"
+                statusView.setTextColor(colorWarn)
+            }
+            "STALE" -> {
+                valueView.text = calibratedVal?.let(fmt) ?: "—"
+                statusView.text = "STALE"
+                statusView.setTextColor(colorWarn)
+            }
+            else -> {
+                valueView.text = "—"
+                statusView.text = status
+                statusView.setTextColor(colorWarn)
+            }
+        }
+    }
+
+    private fun handleStateChangeAlert(newState: String) {
+        val settings = mainActivity.settings
+        if (!settings.vibrationEnabled) return
+
+        val shouldAlert = (newState == "ACTIVE" && settings.alertOnActiveState) ||
+                (newState == "COOLDOWN" && settings.alertOnCooldownState)
+
+        if (shouldAlert) {
+            vibrateAlert()
+        }
+    }
+
+    private fun vibrateAlert() {
+        try {
+            val ctx = requireContext()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vibratorManager = ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vibratorManager?.defaultVibrator?.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 300, 200, 300), -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(longArrayOf(0, 300, 200, 300), -1)
+            }
+        } catch (e: Exception) {
+            // Ignore vibration permission failures
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        // Restart the clock exactly once on resume — no double-posting.
         clockHandler.removeCallbacks(clockRunnable)
         clockHandler.post(clockRunnable)
+        mainActivity.telemetryLive.value?.let {
+            updateDashboard(it)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        clockHandler.removeCallbacks(clockRunnable)
     }
 
     override fun onDestroyView() {

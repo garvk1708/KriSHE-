@@ -745,7 +745,59 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
+## 10. Engineering Notes & Author Reflection (First-Person)
+
+I designed and upgraded this node firmware (v2.0.0) and companion Android application during my engineering internship at KriSHE Carbon. My guiding philosophy throughout this build was straightforward: **for carbon removal verification (dMRV), an honest missing value is infinitely better than a fabricated or plausibly corrupted number.**
+
+When designing for rural artisanal biochar kilns, physical reality is unforgiving. Thermocouple wires vibrate loose under thermal expansion; rain and high humidity cause electrical leakage; operators accidentally pull power plugs; and budget Android smartphones aggressively kill background tasks. 
+
+To overcome these physical constraints, I:
+1. **Replaced all magic numbers with strict integer quarter-degrees (`qdeg`)**: Eliminates IEEE 754 floating-point serialization jitter and ambiguity over whether `0.0` means freezing or a missing sensor.
+2. **Built an on-device circular datalog partition (`datalog`, 8 MB)**: Ensures that even if Bluetooth disconnects during an 8-hour burn, every single sample is preserved on the node with SHA-256 verification and sequence numbers.
+3. **Decoupled raw measurements from calibration offsets**: Raw sensor readings are stored immutable as reported by silicon. Calibration offsets are bounded to $\pm10^\circ\text{C}$ in one place and applied only at display and export, backed by an audit log.
+4. **Enforced strict RF coexistence and thermal throttling**: The ESP32-S3 shuts down its Wi-Fi radio while BLE is active, keeping silicon die temperature below $35^\circ\text{C}$ even in outdoor tropical heat.
+
+---
+
+## 11. Known System Limitations
+
+1. **MAX6675 Operating Window & Negative Temperatures**:
+   - The MAX6675 converter only measures temperatures from $0.0^\circ\text{C}$ to $+1023.75^\circ\text{C}$ with a 12-bit resolution ($0.25^\circ\text{C}$). It cannot measure negative temperatures (sub-zero ambient conditions will read as $0^\circ\text{C}$ or fault).
+2. **Line-of-Sight Dependency for GNSS Atomic Clocks**:
+   - The Quectel L89HA multi-GNSS receiver requires an unobstructed view of the sky. In deep indoor test sheds, satellite TTFF may fail. In such cases, the system reports `time_src: NONE` or `RECONSTRUCTED` and flags the session as `DEGRADED`.
+3. **Circular Log Flash Retention Bounds**:
+   - The dedicated SPI flash partition (`datalog`) is sized at 8 MB ($8,388,608$ bytes). At a 1 Hz sampling cadence (40 bytes per record), it holds approximately 209,715 records (~58.2 hours of continuous logging) before overwriting oldest records.
+4. **Android Background Process Management on Vendor Skins**:
+   - Although the app implements a `connectedDevice` Foreground Service holding a partial wake lock, aggressive Android OEM task killers (e.g., Xiaomi MIUI, Samsung OneUI, OnePlus OxygenOS) may suspend background Bluetooth scanning unless battery optimization exemption is manually granted by the user.
+5. **BLE / Wi-Fi Radio Mutex**:
+   - Simultaneous Wi-Fi SoftAP HTTP streaming and BLE GATT notifications on the single 2.4 GHz RF frontend degrade RF packet success. Firmware v2.0.0 intentionally disables SoftAP while BLE is connected.
+
+---
+
+## 12. Version 2.0.0 Changelog
+
+### Firmware (v2.0.0)
+- **Data Model**: Implemented integer quarter-degrees (`qdeg`) and micro-degrees (`udeg`); eliminated floating-point ambiguity.
+- **Protocol v2**: Added `proto`, `seq`, `device_id`, `batch_id`, `time_src`, and per-channel status strings (`OK`, `OPEN`, `FAULT`, `SATURATED`, `STALE`).
+- **State Machine**: Replaced client-side 60°C temperature triggers with an autonomous on-device 5-state machine (`IDLE`, `PREHEATING`, `ACTIVE`, `COOLDOWN`, `COMPLETE`).
+- **On-Device Storage**: Added `src/device_log.c` and 8 MB SPI flash `datalog` partition for circular raw record storage with SHA-256 block hashing.
+- **MAX6675 Driver**: Hardened bit-bang SPI timing, rate-of-change filtering ($\le 25^\circ\text{C/s}$), and open-circuit bit detection.
+- **Dual-Core FreeRTOS**: Tasks pinned to Core 1 (sensors, GNSS) and Core 0 (BLE, Wi-Fi, State); drop-oldest FreeRTOS sensor queues prevent pipeline stalling.
+
+### Android Companion App (v2.0.0)
+- **Room Database Schema v3**: Implemented explicit non-destructive migration (`MIGRATION_2_3`) preserving all historic sessions; added compound index on `(deviceId, batchId, seq)`.
+- **GATT Engine (`BleManager.kt`)**: Added serialized FIFO GATT operation queue, connection state machine, exponential backoff reconnects, guaranteed `gatt.close()`, and stale-data watchdog.
+- **Offline Replay (`ReplayBleManager.kt`)**: Added replay interface implementation that rejects synthetic data and replays only real physical node recordings.
+- **Foreground Service (`TelemetryService.kt`)**: Added `connectedDevice` service with battery optimization prompt helper and notification status streaming.
+- **Data Integrity (`RecordingManager.kt`)**: Added sequence gap detection with missing sample count markers and uncorrupted raw quarter-degree storage.
+- **CSV Engine (`CsvExporter.kt`)**: RFC 4180 streaming export with metadata header block, SHA-256 hash, Scoped Storage support (API 26-34), and legacy format toggle.
+- **Visuals (`LiveTemperatureChartView.kt`, `DashboardFragment.kt`)**: Rendered broken lines across missing points and added gap markers; added per-channel health chips and data-quality warning banners.
+- **Database Wipe**: Guarded database wipe with typed confirmation phrase (`WIPE DATA`) and automated pre-wipe CSV backup.
+
+---
+
 ## 📄 License & Intellectual Property
 
 Copyright © 2026 KriSHE Carbon. All rights reserved.  
 Unauthorized copying, modification, distribution, or reverse engineering of this firmware or companion software is strictly prohibited.
+

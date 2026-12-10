@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>KriSHE Carbon - dMRV Kiln Dashboard</title>
+  
+  <!-- Primary Meta Tags & SEO -->
+  <meta name="title" content="KriSHE Carbon - dMRV Kiln Dashboard">
+  <meta name="description" content="Industrial IoT real-time monitoring dashboard for KriSHE Carbon biochar pyrolyzers via Wi-Fi SoftAP REST API.">
+  <meta name="theme-color" content="#121820">
+
+  <!-- PWA Manifest & Favicon -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="apple-touch-icon" href="./favicon.svg">
+
+  <!-- Google Fonts: Outfit & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- App Stylesheet -->
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+
+  <div class="app-container">
+
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand-section">
+        <img src="./logo.webp" alt="KriSHE Carbon Logo" class="brand-logo-img">
+        <div class="brand-title-wrap">
+          <div class="brand-title">
+            KriSHE Carbon
+            <span class="brand-tag">dMRV v2</span>
+          </div>
+          <span class="brand-subtitle">ESP32-S3 SoftAP Monitor</span>
+        </div>
+      </div>
+
+      <!-- Desktop Navigation Tabs -->
+      <nav class="nav-tabs">
+        <button class="nav-tab-btn active" data-tab="tab-dashboard" id="tabBtnDashboard">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+          Dashboard
+        </button>
+        <button class="nav-tab-btn" data-tab="tab-analytics" id="tabBtnAnalytics">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+          Analytics
+        </button>
+        <button class="nav-tab-btn" data-tab="tab-logs" id="tabBtnLogs">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+          Telemetry & Export
+        </button>
+        <button class="nav-tab-btn" data-tab="tab-settings" id="tabBtnSettings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          Settings
+        </button>
+      </nav>
+
+      <!-- Header Actions -->
+      <div class="header-actions">
+        <!-- Connection Status Pill -->
+        <div class="status-pill offline" id="connectionStatusPill">
+          <div class="indicator-dot"></div>
+          <span id="statusText">CONNECTING...</span>
+          <span class="status-meta" id="rttText">—</span>
+        </div>
+
+        <!-- Temperature Unit Toggle -->
+        <button class="btn-icon" id="btnToggleUnit" title="Switch between Celsius and Fahrenheit">°C</button>
+
+        <!-- Audio Alert Chime Toggle -->
+        <button class="btn-icon active" id="btnToggleSound" title="Toggle sound alerts on state transition">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+        </button>
+
+        <!-- Demo Mode Toggle -->
+        <button class="btn-icon" id="btnToggleDemo" title="Toggle Live Kiln Demo Simulator">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+
+      <!-- Alert Notification Banner -->
+      <div class="alert-banner" id="alertBanner">
+        <div class="alert-banner-content">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <span id="alertMessage">Connecting to KriSHE Carbon Node at http://192.168.4.1...</span>
+        </div>
+        <button class="alert-btn" id="alertActionBtn" style="display:none;">Action</button>
+      </div>
+
+      <!-- ========================================== -->
+      <!-- TAB 1: LIVE DASHBOARD                      -->
+      <!-- ========================================== -->
+      <div class="tab-pane active" id="tab-dashboard">
+
+        <!-- Top Hero Row: Realtime Clock & Kiln State -->
+        <div class="hero-grid">
+
+          <!-- Clock Card -->
+          <div class="card clock-card">
+            <div class="card-header-row">
+              <span class="card-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                Realtime Indian Standard Time
+              </span>
+              <span class="sync-badge none" id="syncSourceBadge">NO TIME FIX</span>
+            </div>
+            <div class="clock-time-display" id="istTimeValue">--:--:-- --</div>
+            <div class="clock-date-display" id="istDateValue">-- ---- ---- • Indian Standard Time (UTC+05:30)</div>
+          </div>
+
+          <!-- Kiln State Hero -->
+          <div class="card kiln-state-card">
+            <div class="card-header-row">
+              <span class="card-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                Kiln Operation Phase
+              </span>
+              <span style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono);">
+                Target: &gt;500°C Pyrolysis
+              </span>
+            </div>
+
+            <div class="state-badge-container">
+              <div class="state-hero-pill state-IDLE" id="kilnStatePill">
+                IDLE
+              </div>
+            </div>
+
+            <div class="state-details-grid">
+              <div class="state-detail-item">
+                <span class="state-detail-label">Node ID</span>
+                <span class="state-detail-val" id="deviceIdVal">WIFI-NODE</span>
+              </div>
+              <div class="state-detail-item">
+                <span class="state-detail-label">Uptime</span>
+                <span class="state-detail-val" id="uptimeVal">0s</span>
+              </div>
+              <div class="state-detail-item">
+                <span class="state-detail-label">Die Temp</span>
+                <span class="state-detail-val" id="dieTempVal">-- °C</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Multi-Zone Thermocouple Cards (Top, Mid, Bot) -->
+        <div class="probes-grid">
+
+          <!-- TOP PROBE -->
+          <div class="card probe-card top">
+            <div class="probe-meta-row">
+              <div class="probe-title">
+                <div class="probe-dot"></div>
+                <span>Top Pyrolysis Zone</span>
+              </div>
+              <span class="probe-status-badge status-OK" id="topStatusBadge">OK</span>
+            </div>
+            <div class="probe-temp-display">
+              <span class="probe-temp-val" id="topTempVal">--.-</span>
+              <span class="probe-temp-unit unit-label">°C</span>
+            </div>
+            <div class="probe-footer-stats">
+              <span>Channel: MAX6675 #1</span>
+              <span>Offset: 0.0°</span>
+            </div>
+          </div>
+
+          <!-- MID PROBE -->
+          <div class="card probe-card mid">
+            <div class="probe-meta-row">
+              <div class="probe-title">
+                <div class="probe-dot"></div>
+                <span>Mid Combustion Core</span>
+              </div>
+              <span class="probe-status-badge status-OK" id="midStatusBadge">OK</span>
+            </div>
+            <div class="probe-temp-display">
+              <span class="probe-temp-val" id="midTempVal">--.-</span>
+              <span class="probe-temp-unit unit-label">°C</span>
+            </div>
+            <div class="probe-footer-stats">
+              <span>Channel: MAX6675 #2</span>
+              <span>Offset: 0.0°</span>
+            </div>
+          </div>
+
+          <!-- BOT PROBE -->
+          <div class="card probe-card bot">
+            <div class="probe-meta-row">
+              <div class="probe-title">
+                <div class="probe-dot"></div>
+                <span>Bottom Char Bed</span>
+              </div>
+              <span class="probe-status-badge status-OK" id="botStatusBadge">OK</span>
+            </div>
+            <div class="probe-temp-display">
+              <span class="probe-temp-val" id="botTempVal">--.-</span>
+              <span class="probe-temp-unit unit-label">°C</span>
+            </div>
+            <div class="probe-footer-stats">
+              <span>Channel: MAX6675 #3</span>
+              <span>Offset: 0.0°</span>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Live Temperature Chart -->
+        <div class="card chart-card">
+          <div class="chart-controls-bar">
+            <span class="card-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+              Live Multi-Probe Thermal Curves
+            </span>
+
+            <div class="probe-chips-group">
+              <button class="chip-btn top active" id="chipTop">
+                <span class="chip-color" style="background:var(--probe-top);"></span>
+                Top Probe
+              </button>
+              <button class="chip-btn mid active" id="chipMid">
+                <span class="chip-color" style="background:var(--probe-mid);"></span>
+                Mid Probe
+              </button>
+              <button class="chip-btn bot active" id="chipBot">
+                <span class="chip-color" style="background:var(--probe-bot);"></span>
+                Bot Probe
+              </button>
+            </div>
+
+            <div class="time-range-group">
+              <button class="time-range-btn" data-sec="60">1m</button>
+              <button class="time-range-btn active" data-sec="300">5m</button>
+              <button class="time-range-btn" data-sec="900">15m</button>
+              <button class="time-range-btn" data-sec="1800">30m</button>
+              <button class="time-range-btn" data-sec="0">All</button>
+            </div>
+          </div>
+
+          <!-- Canvas Container -->
+          <div class="chart-container-wrap">
+            <canvas id="chartCanvas"></canvas>
+            <div class="chart-tooltip" id="chartTooltip"></div>
+          </div>
+        </div>
+
+        <!-- GNSS & Environmental Telemetry -->
+        <div class="telemetry-bottom-grid">
+
+          <!-- GNSS Geospatial Fix Card -->
+          <div class="card">
+            <div class="card-header-row">
+              <span class="card-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+                GNSS Geospatial Verification
+              </span>
+              <a href="#" target="_blank" class="alert-btn" id="mapLinkBtn" style="display:none; text-decoration:none;">Open Map ↗</a>
+            </div>
+
+            <div class="info-data-list">
+              <div class="info-data-row">
+                <span class="info-row-label">Satellite Fix Status</span>
+                <span class="info-row-val" id="gnssFixVal">Searching...</span>
+              </div>
+              <div class="info-data-row">
+                <span class="info-row-label">Coordinates (WGS84)</span>
+                <span class="info-row-val" id="gnssCoordsVal">—</span>
+              </div>
+              <div class="info-data-row">
+                <span class="info-row-label">Satellites Tracked</span>
+                <span class="info-row-val" id="gnssSatsVal">0 sats</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Hardware & Wi-Fi Node Health -->
+          <div class="card">
+            <div class="card-header-row">
+              <span class="card-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+                Hardware Diagnostic Health
+              </span>
+              <span style="font-size:0.75rem; color:var(--status-ok); font-family:var(--font-mono);">IDF v5.2</span>
+            </div>
+
+            <div class="info-data-list">
+              <div class="info-data-row">
+                <span class="info-row-label">Wi-Fi SoftAP SSID</span>
+                <span class="info-row-val">KriSHE_Carbon_AP (Ch 1)</span>
+              </div>
+              <div class="info-data-row">
+                <span class="info-row-label">TX Power Capping</span>
+                <span class="info-row-val">13 dBm (Thermal throttled)</span>
+              </div>
+              <div class="info-data-row">
+                <span class="info-row-label">REST API Protocol</span>
+                <span class="info-row-val">v2.0.0 JSON /api/status</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+
+      <!-- ========================================== -->
+      <!-- TAB 2: ANALYTICS & THERMAL GRADIENT        -->
+      <!-- ========================================== -->
+      <div class="tab-pane" id="tab-analytics">
+        <div class="card">
+          <div class="card-header-row">
+            <span class="card-label">Pyrolysis Thermal Quality Metrics</span>
+          </div>
+          <p style="color:var(--text-secondary); font-size:0.85rem; margin-top:8px;">
+            Standards require continuous heat &gt;500°C across the pyrolysis cylinder to generate permanent biochar carbon sink certificates.
+          </p>
+
+          <div class="probes-grid" style="margin-top:20px;">
+            <div class="state-detail-item" style="padding:16px;">
+              <span class="state-detail-label">Top/Bot Gradient</span>
+              <span class="state-detail-val" style="font-size:1.4rem; color:var(--probe-top);">Δ 42.5 °C</span>
+              <span style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Uniform heat distribution</span>
+            </div>
+            <div class="state-detail-item" style="padding:16px;">
+              <span class="state-detail-label">Pyrolysis Residence Time</span>
+              <span class="state-detail-val" style="font-size:1.4rem; color:var(--brand-green);">0h 42m</span>
+              <span style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Cumulative time &gt;500°C</span>
+            </div>
+            <div class="state-detail-item" style="padding:16px;">
+              <span class="state-detail-label">Peak Temperature</span>
+              <span class="state-detail-val" style="font-size:1.4rem; color:var(--status-warn);">712.4 °C</span>
+              <span style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Recorded in Top Zone</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================== -->
+      <!-- TAB 3: TELEMETRY STREAM & EXPORT           -->
+      <!-- ========================================== -->
+      <div class="tab-pane" id="tab-logs">
+        <div class="card">
+          <div class="logs-actions-bar">
+            <div>
+              <span class="card-label">Live Telemetry Packet Stream</span>
+              <p style="color:var(--text-muted); font-size:0.75rem;">1 Hz Realtime Samples received via Wi-Fi HTTP API</p>
+            </div>
+            <div style="display:flex; gap:10px;">
+              <button class="btn-primary" id="btnExportCsv">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                Export CSV (dMRV)
+              </button>
+              <button class="btn-secondary" id="btnExportJson">Export JSON</button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>State</th>
+                  <th>Top (°C)</th>
+                  <th>Mid (°C)</th>
+                  <th>Bot (°C)</th>
+                  <th>Die (°C)</th>
+                  <th>Sats</th>
+                </tr>
+              </thead>
+              <tbody id="logsTableBody">
+                <!-- Live streamed rows inserted here -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================== -->
+      <!-- TAB 4: SETTINGS & NETWORK                  -->
+      <!-- ========================================== -->
+      <div class="tab-pane" id="tab-settings">
+        <div class="card">
+          <div class="card-header-row" style="margin-bottom:16px;">
+            <span class="card-label">Wi-Fi Connection &amp; Node Settings</span>
+          </div>
+
+          <div class="settings-grid">
+            <div>
+              <div class="setting-group">
+                <label class="setting-label" for="settingApiUrl">ESP32 Base URL / IP Address</label>
+                <input type="text" id="settingApiUrl" class="setting-input" value="http://192.168.4.1">
+                <span class="setting-help">Default SoftAP gateway is http://192.168.4.1</span>
+              </div>
+
+              <div class="setting-group">
+                <label class="setting-label" for="settingPollMs">Polling Interval (Milliseconds)</label>
+                <input type="number" id="settingPollMs" class="setting-input" value="1000" min="250" max="10000" step="250">
+                <span class="setting-help">Recommended: 1000ms (1 Hz stream)</span>
+              </div>
+            </div>
+
+            <div>
+              <div class="setting-group">
+                <label class="setting-label" for="settingOffsetTop">Top Thermocouple Offset (°C)</label>
+                <input type="number" id="settingOffsetTop" class="setting-input" value="0.0" step="0.1">
+              </div>
+
+              <div class="setting-group">
+                <label class="setting-label" for="settingOffsetMid">Mid Thermocouple Offset (°C)</label>
+                <input type="number" id="settingOffsetMid" class="setting-input" value="0.0" step="0.1">
+              </div>
+
+              <div class="setting-group">
+                <label class="setting-label" for="settingOffsetBot">Bot Thermocouple Offset (°C)</label>
+                <input type="number" id="settingOffsetBot" class="setting-input" value="0.0" step="0.1">
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:20px; display:flex; justify-content:flex-end;">
+            <button class="btn-primary" id="btnSaveSettings">Save Configuration</button>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- Mobile Bottom App Bar -->
+    <nav class="mobile-nav-bar">
+      <button class="mobile-nav-item active" data-tab="tab-dashboard">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+        Dashboard
+      </button>
+      <button class="mobile-nav-item" data-tab="tab-analytics">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+        Analytics
+      </button>
+      <button class="mobile-nav-item" data-tab="tab-logs">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+        Logs
+      </button>
+      <button class="mobile-nav-item" data-tab="tab-settings">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        Settings
+      </button>
+    </nav>
+
+  </div>
+
+  <!-- Scripts -->
+  <script src="./js/simulator.js"></script>
+  <script src="./js/api.js"></script>
+  <script src="./js/chart.js"></script>
+  <script src="./js/export.js"></script>
+  <script src="./js/app.js"></script>
+
+  <!-- PWA Service Worker Registration -->
+  <script>
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(err => {
+          console.log('SW registration note:', err);
+        });
+      });
+    }
+  </script>
+</body>
+</html>

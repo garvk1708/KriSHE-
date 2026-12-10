@@ -1,3 +1,12 @@
+/*
+ * KrisheWifiManager.kt  --  KriSHE Carbon Android app v2.0.0
+ *
+ * Manages Wi-Fi connection to ESP32 SoftAP and polls telemetry via HTTP /api/status.
+ * Compatible with both v2 JSON schema and v1 legacy fallback.
+ *
+ * File: app/src/main/java/com/krishe/carbon/wifi/KrisheWifiManager.kt
+ */
+
 package com.krishe.carbon.wifi
 
 import android.content.Context
@@ -15,9 +24,6 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/**
- * Manages Wi-Fi connection to ESP32 AP and polls telemetry via HTTP.
- */
 class KrisheWifiManager(private val context: Context) {
 
     companion object {
@@ -31,9 +37,6 @@ class KrisheWifiManager(private val context: Context) {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var hasReportedConnected = false
 
-    /* Single long-lived scope for all polling coroutines. Cancelled in destroy()
-     * so no coroutines outlive the manager. Previously a new scope was created on
-     * every startPolling() call, leaking the old scope even after stopPolling(). */
     private val pollingScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val httpClient = OkHttpClient.Builder()
@@ -47,19 +50,12 @@ class KrisheWifiManager(private val context: Context) {
     val isConnected: Boolean
         get() = boundNetwork != null || hasReportedConnected
 
-    /**
-     * Request connection to ESP32 Wi-Fi AP.
-     * Starts polling immediately (in case user already joined KriSHE_Carbon_AP)
-     * and uses WifiNetworkSpecifier on Android 10+ to bind network.
-     */
     fun connect() {
         val ssid = settings.apSsid
         val pass = settings.apPass
         Log.i(TAG, "Initiating Wi-Fi connection to $ssid...")
-        // 1. Start polling directly — if already on 192.168.4.x, this immediately gets telemetry
         startPolling(null)
 
-        // 2. Also register specifier for automatic binding
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             connectWithSpecifier(ssid, pass)
         }
@@ -187,64 +183,87 @@ class KrisheWifiManager(private val context: Context) {
 
     private fun parseApiResponse(jsonStr: String): TelemetryData {
         val json = JSONObject(jsonStr)
+
+        // Support both structured v2 and v1 root schemas
         val dev = json.optJSONObject("device")
         val kiln = json.optJSONObject("kiln")
         val temp = json.optJSONObject("temperature")
         val gnss = json.optJSONObject("gnss") ?: json.optJSONObject("gps")
 
-        // Temperatures (Support new top_c or fallback to top)
-        val top = temp?.optDouble("top_c", temp.optDouble("top", 0.0)) ?: json.optDouble("top", 0.0)
-        val mid = temp?.optDouble("middle_c", temp.optDouble("middle", 0.0)) ?: json.optDouble("mid", 0.0)
-        val bot = temp?.optDouble("bottom_c", temp.optDouble("bottom", 0.0)) ?: json.optDouble("bot", 0.0)
+        val state = kiln?.optString("state") ?: json.optString("state", "IDLE")
+        val deviceId = dev?.optString("id") ?: json.optString("device_id", "WIFI_NODE")
+        val batchId = kiln?.optString("batch_id") ?: json.optString("batch_id", "NONE")
+        val uptime = dev?.optLong("uptime_s") ?: json.optLong("uptime", json.optLong("up", 0L))
+        val firmware = dev?.optString("firmware") ?: json.optString("fw", "2.0.0")
 
-        val topValid = temp?.optBoolean("top_valid") ?: (json.optInt("top_v", 0) == 1)
-        val midValid = temp?.optBoolean("middle_valid") ?: (json.optInt("mid_v", 0) == 1)
-        val botValid = temp?.optBoolean("bottom_valid") ?: (json.optInt("bot_v", 0) == 1)
+        // Temperatures in quarter-degrees (or computed from C)
+        val topQdeg = when {
+            temp?.has("top_qdeg") == true && !temp.isNull("top_qdeg") -> temp.getInt("top_qdeg")
+            json.has("top_qdeg") && !json.isNull("top_qdeg") -> json.getInt("top_qdeg")
+            temp?.has("top_c") == true && !temp.isNull("top_c") -> (temp.getDouble("top_c") * 4.0).toInt()
+            json.has("top") && !json.isNull("top") -> (json.getDouble("top") * 4.0).toInt()
+            else -> null
+        }
 
-        val topOpen = temp?.optBoolean("top_open", false) ?: false
-        val midOpen = temp?.optBoolean("middle_open", false) ?: false
-        val botOpen = temp?.optBoolean("bottom_open", false) ?: false
+        val midQdeg = when {
+            temp?.has("mid_qdeg") == true && !temp.isNull("mid_qdeg") -> temp.getInt("mid_qdeg")
+            json.has("mid_qdeg") && !json.isNull("mid_qdeg") -> json.getInt("mid_qdeg")
+            temp?.has("middle_c") == true && !temp.isNull("middle_c") -> (temp.getDouble("middle_c") * 4.0).toInt()
+            json.has("mid") && !json.isNull("mid") -> (json.getDouble("mid") * 4.0).toInt()
+            else -> null
+        }
 
-        val topRate = (temp?.optDouble("top_rate", 0.0) ?: 0.0).toFloat()
-        val midRate = (temp?.optDouble("middle_rate", 0.0) ?: 0.0).toFloat()
-        val botRate = (temp?.optDouble("bottom_rate", 0.0) ?: 0.0).toFloat()
+        val botQdeg = when {
+            temp?.has("bot_qdeg") == true && !temp.isNull("bot_qdeg") -> temp.getInt("bot_qdeg")
+            json.has("bot_qdeg") && !json.isNull("bot_qdeg") -> json.getInt("bot_qdeg")
+            temp?.has("bottom_c") == true && !temp.isNull("bottom_c") -> (temp.getDouble("bottom_c") * 4.0).toInt()
+            json.has("bot") && !json.isNull("bot") -> (json.getDouble("bot") * 4.0).toInt()
+            else -> null
+        }
+
+        val topStatus = temp?.optString("top_status") ?: json.optString("top_st", if (topQdeg != null) "OK" else "FAULT")
+        val midStatus = temp?.optString("mid_status") ?: json.optString("mid_st", if (midQdeg != null) "OK" else "FAULT")
+        val botStatus = temp?.optString("bot_status") ?: json.optString("bot_st", if (botQdeg != null) "OK" else "FAULT")
 
         // GNSS
-        val lat = gnss?.optDouble("latitude", 0.0) ?: json.optDouble("lat", 0.0)
-        val lon = gnss?.optDouble("longitude", 0.0) ?: json.optDouble("lon", 0.0)
-        val gpsValid = gnss?.optBoolean("location_valid") ?: (gnss?.optBoolean("valid") ?: (lat != 0.0 || lon != 0.0))
-        val sat = gnss?.optInt("satellites") ?: json.optInt("sat", 0)
-        val utc = gnss?.optLong("utc_epoch") ?: (gnss?.optLong("utc") ?: json.optLong("utc", 0L))
+        val latUdeg = when {
+            gnss?.has("lat_udeg") == true && !gnss.isNull("lat_udeg") -> gnss.getLong("lat_udeg")
+            json.has("lat_udeg") && !json.isNull("lat_udeg") -> json.getLong("lat_udeg")
+            gnss?.has("latitude") == true && !gnss.isNull("latitude") -> (gnss.getDouble("latitude") * 1_000_000.0).toLong()
+            json.has("lat") && !json.isNull("lat") -> (json.getDouble("lat") * 1_000_000.0).toLong()
+            else -> null
+        }
 
-        // System & Kiln
-        val state = kiln?.optString("state") ?: json.optString("state", "IDLE")
-        val batchId = kiln?.optString("batch_id", "NONE") ?: "NONE"
-        val batchDuration = kiln?.optLong("duration_s", 0L) ?: 0L
-        val uptime = dev?.optLong("uptime_s") ?: json.optLong("uptime", json.optLong("up", 0L))
-        val firmware = dev?.optString("firmware", "1.0.0") ?: "1.0.0"
+        val lonUdeg = when {
+            gnss?.has("lon_udeg") == true && !gnss.isNull("lon_udeg") -> gnss.getLong("lon_udeg")
+            json.has("lon_udeg") && !json.isNull("lon_udeg") -> json.getLong("lon_udeg")
+            gnss?.has("longitude") == true && !gnss.isNull("longitude") -> (gnss.getDouble("longitude") * 1_000_000.0).toLong()
+            json.has("lon") && !json.isNull("lon") -> (json.getDouble("lon") * 1_000_000.0).toLong()
+            else -> null
+        }
+
+        val satellites = gnss?.optInt("satellites", json.optInt("sat", 0)) ?: 0
+        val utcEpochMs = gnss?.optLong("utc_epoch_ms", json.optLong("utc_ms", 0L)) ?: 0L
 
         return TelemetryData(
-            state = state,
-            topTemp = top.toFloat(),
-            midTemp = mid.toFloat(),
-            botTemp = bot.toFloat(),
-            topValid = topValid,
-            midValid = midValid,
-            botValid = botValid,
-            topOpen = topOpen,
-            midOpen = midOpen,
-            botOpen = botOpen,
-            topRate = topRate,
-            midRate = midRate,
-            botRate = botRate,
-            latitude = lat,
-            longitude = lon,
-            gpsValid = gpsValid,
-            satellites = sat,
-            utcEpoch = utc,
-            uptime = uptime,
+            proto = 2,
+            deviceId = deviceId,
             batchId = if (batchId == "null") "NONE" else batchId,
-            batchDuration = batchDuration,
+            seq = json.optLong("seq", 0L),
+            uptime = uptime,
+            utcEpochMs = utcEpochMs,
+            timeSource = if (latUdeg != null && utcEpochMs > 0) "GNSS_UTC" else "NONE",
+            phoneRxTimeMs = System.currentTimeMillis(),
+            state = state,
+            topRawQdeg = topQdeg,
+            midRawQdeg = midQdeg,
+            botRawQdeg = botQdeg,
+            topStatus = topStatus,
+            midStatus = midStatus,
+            botStatus = botStatus,
+            latUdeg = latUdeg,
+            lonUdeg = lonUdeg,
+            satellites = satellites,
             firmware = firmware
         )
     }

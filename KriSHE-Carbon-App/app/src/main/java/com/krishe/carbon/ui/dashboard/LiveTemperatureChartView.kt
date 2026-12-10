@@ -1,20 +1,27 @@
+/*
+ * LiveTemperatureChartView.kt  --  KriSHE Carbon Android app v2.0.0
+ *
+ * Hardware-accelerated real-time temperature line chart with explicit gap rendering.
+ *
+ * Features:
+ *  - Discontinuous line rendering (lifts pen on null or gap points, never draws false lines across gaps)
+ *  - Dynamic Y-axis auto-scaling with 10% breathing room
+ *  - Thread-safe bounded buffer (80 points max)
+ *  - Distinct visual styling for Top, Mid, and Bottom thermocouple channels
+ *
+ * File: app/src/main/java/com/krishe/carbon/ui/dashboard/LiveTemperatureChartView.kt
+ */
+
 package com.krishe.carbon.ui.dashboard
 
 import android.content.Context
 import android.graphics.*
 import android.util.AttributeSet
 import android.view.View
-import androidx.core.content.ContextCompat
-import com.krishe.carbon.R
 import java.util.*
 import kotlin.math.max
 import kotlin.math.min
 
-/**
- * High-performance hardware-accelerated real-time temperature line chart.
- * Renders Top, Middle, and Bottom thermocouple telemetry curves with dynamic Y-axis scaling,
- * gridlines, and rolling buffer.
- */
 class LiveTemperatureChartView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -25,7 +32,8 @@ class LiveTemperatureChartView @JvmOverloads constructor(
         val timestampMs: Long,
         val top: Float?,
         val mid: Float?,
-        val bot: Float?
+        val bot: Float?,
+        val isGap: Boolean = false
     )
 
     private val maxPoints = 80
@@ -47,6 +55,7 @@ class LiveTemperatureChartView @JvmOverloads constructor(
     private val colorGrid = Color.parseColor("#22FFFFFF")
     private val colorText = Color.parseColor("#88FFFFFF")
     private val colorEmpty = Color.parseColor("#66FFFFFF")
+    private val colorGapMarker = Color.parseColor("#FFA000") // Amber gap flag
 
     // Paints
     private val topPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -89,6 +98,13 @@ class LiveTemperatureChartView @JvmOverloads constructor(
         pathEffect = DashPathEffect(floatArrayOf(dpToPx(4f), dpToPx(4f)), 0f)
     }
 
+    private val gapMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorGapMarker
+        style = Paint.Style.STROKE
+        strokeWidth = dpToPx(1.5f)
+        pathEffect = DashPathEffect(floatArrayOf(dpToPx(3f), dpToPx(3f)), 0f)
+    }
+
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorText
         textSize = dpToPx(10f)
@@ -106,21 +122,20 @@ class LiveTemperatureChartView @JvmOverloads constructor(
     private val pathBot = Path()
 
     fun addSample(
-        top: Float,
-        mid: Float,
-        bot: Float,
-        topValid: Boolean,
-        midValid: Boolean,
-        botValid: Boolean,
-        fahrenheit: Boolean = false
+        top: Float?,
+        mid: Float?,
+        bot: Float?,
+        fahrenheit: Boolean = false,
+        isGap: Boolean = false
     ) {
         isFahrenheit = fahrenheit
         val now = System.currentTimeMillis()
         val p = ChartPoint(
             timestampMs = now,
-            top = if (topValid) (if (fahrenheit) (top * 9f / 5f) + 32f else top) else null,
-            mid = if (midValid) (if (fahrenheit) (mid * 9f / 5f) + 32f else mid) else null,
-            bot = if (botValid) (if (fahrenheit) (bot * 9f / 5f) + 32f else bot) else null
+            top = top?.let { if (fahrenheit) (it * 9f / 5f) + 32f else it },
+            mid = mid?.let { if (fahrenheit) (it * 9f / 5f) + 32f else it },
+            bot = bot?.let { if (fahrenheit) (it * 9f / 5f) + 32f else it },
+            isGap = isGap
         )
 
         synchronized(pointBuffer) {
@@ -157,12 +172,12 @@ class LiveTemperatureChartView @JvmOverloads constructor(
 
         val snapshot = synchronized(pointBuffer) { ArrayList(pointBuffer) }
         if (snapshot.size < 2) {
-            val emptyMsg = if (snapshot.isEmpty()) "Awaiting live temperature data..." else "Collecting initial samples..."
+            val emptyMsg = if (snapshot.isEmpty()) "Awaiting live temperature telemetry..." else "Collecting initial samples..."
             canvas.drawText(emptyMsg, w / 2f, h / 2f, emptyPaint)
             return
         }
 
-        // Calculate dynamic Min and Max Y
+        // Calculate dynamic Min and Max Y across non-null values
         var minY = Float.MAX_VALUE
         var maxY = Float.MIN_VALUE
 
@@ -186,7 +201,6 @@ class LiveTemperatureChartView @JvmOverloads constructor(
             maxY = if (isFahrenheit) 120f else 50f
         }
 
-        // Add 10% breathing room to Y range
         val range = max(maxY - minY, if (isFahrenheit) 10f else 5f)
         val yMin = minY - (range * 0.10f)
         val yMax = maxY + (range * 0.15f)
@@ -206,68 +220,92 @@ class LiveTemperatureChartView @JvmOverloads constructor(
             canvas.drawText(label, paddingLeft - dpToPx(6f), yPos + dpToPx(3.5f), textPaint)
         }
 
-        // Compute X positions
+        // Compute step along X
         val stepX = chartWidth / (snapshot.size - 1)
 
         pathTop.reset()
         pathMid.reset()
         pathBot.reset()
 
-        var hasTop = false
-        var hasMid = false
-        var hasBot = false
+        var inSegmentTop = false
+        var inSegmentMid = false
+        var inSegmentBot = false
 
-        var lastTopX = 0f; var lastTopY = 0f
-        var lastMidX = 0f; var lastMidY = 0f
-        var lastBotX = 0f; var lastBotY = 0f
+        var lastTopX = 0f; var lastTopY = 0f; var hasValidTop = false
+        var lastMidX = 0f; var lastMidY = 0f; var hasValidMid = false
+        var lastBotX = 0f; var lastBotY = 0f; var hasValidBot = false
 
         for (i in snapshot.indices) {
             val pt = snapshot[i]
             val x = paddingLeft + (i * stepX)
 
-            if (showTop && pt.top != null) {
-                val y = paddingTop + chartHeight - (((pt.top - yMin) / ySpan) * chartHeight)
-                if (!hasTop) {
-                    pathTop.moveTo(x, y)
-                    hasTop = true
-                } else {
-                    pathTop.lineTo(x, y)
-                }
-                lastTopX = x; lastTopY = y
+            // Draw gap vertical marker line if isGap is true
+            if (pt.isGap) {
+                canvas.drawLine(x, paddingTop, x, paddingTop + chartHeight, gapMarkerPaint)
+                // Also break all segments at gap boundary
+                inSegmentTop = false
+                inSegmentMid = false
+                inSegmentBot = false
             }
 
-            if (showMid && pt.mid != null) {
-                val y = paddingTop + chartHeight - (((pt.mid - yMin) / ySpan) * chartHeight)
-                if (!hasMid) {
-                    pathMid.moveTo(x, y)
-                    hasMid = true
+            // Top probe: Lift pen on null, never connect across missing points
+            if (showTop) {
+                if (pt.top != null) {
+                    val y = paddingTop + chartHeight - (((pt.top - yMin) / ySpan) * chartHeight)
+                    if (!inSegmentTop) {
+                        pathTop.moveTo(x, y)
+                        inSegmentTop = true
+                    } else {
+                        pathTop.lineTo(x, y)
+                    }
+                    lastTopX = x; lastTopY = y; hasValidTop = true
                 } else {
-                    pathMid.lineTo(x, y)
+                    inSegmentTop = false
                 }
-                lastMidX = x; lastMidY = y
             }
 
-            if (showBot && pt.bot != null) {
-                val y = paddingTop + chartHeight - (((pt.bot - yMin) / ySpan) * chartHeight)
-                if (!hasBot) {
-                    pathBot.moveTo(x, y)
-                    hasBot = true
+            // Middle probe: Lift pen on null
+            if (showMid) {
+                if (pt.mid != null) {
+                    val y = paddingTop + chartHeight - (((pt.mid - yMin) / ySpan) * chartHeight)
+                    if (!inSegmentMid) {
+                        pathMid.moveTo(x, y)
+                        inSegmentMid = true
+                    } else {
+                        pathMid.lineTo(x, y)
+                    }
+                    lastMidX = x; lastMidY = y; hasValidMid = true
                 } else {
-                    pathBot.lineTo(x, y)
+                    inSegmentMid = false
                 }
-                lastBotX = x; lastBotY = y
+            }
+
+            // Bottom probe: Lift pen on null
+            if (showBot) {
+                if (pt.bot != null) {
+                    val y = paddingTop + chartHeight - (((pt.bot - yMin) / ySpan) * chartHeight)
+                    if (!inSegmentBot) {
+                        pathBot.moveTo(x, y)
+                        inSegmentBot = true
+                    } else {
+                        pathBot.lineTo(x, y)
+                    }
+                    lastBotX = x; lastBotY = y; hasValidBot = true
+                } else {
+                    inSegmentBot = false
+                }
             }
         }
 
-        // Draw Lines
-        if (showBot && hasBot) canvas.drawPath(pathBot, botPaint)
-        if (showMid && hasMid) canvas.drawPath(pathMid, midPaint)
-        if (showTop && hasTop) canvas.drawPath(pathTop, topPaint)
+        // Draw paths
+        if (showBot) canvas.drawPath(pathBot, botPaint)
+        if (showMid) canvas.drawPath(pathMid, midPaint)
+        if (showTop) canvas.drawPath(pathTop, topPaint)
 
-        // Draw latest point glowing indicators
-        if (showTop && hasTop) drawLatestDot(canvas, lastTopX, lastTopY, colorTop)
-        if (showMid && hasMid) drawLatestDot(canvas, lastMidX, lastMidY, colorMid)
-        if (showBot && hasBot) drawLatestDot(canvas, lastBotX, lastBotY, colorBot)
+        // Draw latest point dot on active probes
+        if (showTop && hasValidTop) drawLatestDot(canvas, lastTopX, lastTopY, colorTop)
+        if (showMid && hasValidMid) drawLatestDot(canvas, lastMidX, lastMidY, colorMid)
+        if (showBot && hasValidBot) drawLatestDot(canvas, lastBotX, lastBotY, colorBot)
 
         // Time axis ticks
         textPaint.textAlign = Paint.Align.LEFT

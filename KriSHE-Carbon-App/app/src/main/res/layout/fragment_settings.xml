@@ -410,6 +410,22 @@
                     android:layout_marginBottom="12dp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAutoRecordHeating"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Auto-Start Logging on Heating Detected"
+                    android:checked="false"
+                    android:layout_marginBottom="8dp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAutoRecordConnect"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Auto-Start Logging on Node Connection"
+                    android:checked="false"
+                    android:layout_marginBottom="8dp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchActiveAlert"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

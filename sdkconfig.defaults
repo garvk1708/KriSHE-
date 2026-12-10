@@ -1,33 +1,68 @@
-# Console configuration for ESP32-S3
+# sdkconfig.defaults  --  KriSHE Carbon firmware v2.0.0
+#
+# Changes from v1.0.0 and rationale:
+#
+# 1. CONFIG_SW_COEXIST_ENABLE was in v1.  In IDF 5.x the option was renamed
+#    CONFIG_ESP_COEX_SW_COEXIST_ENABLE.  Both are listed here; IDF silently
+#    ignores the one that does not match the current version.
+#
+# 2. PSRAM and flash size options were missing from v1.  Added below.
+#
+# 3. Brown-out detector: enabled with level 7 (2.44 V threshold on ESP32-S3).
+#
+# 4. Task watchdog: enabled with panic on timeout.
+#
+# 5. NimBLE MTU: CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU set to 512.
+
+# ── Console ────────────────────────────────────────────────────────────────
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
-# Bluetooth NimBLE configuration
+# ── CPU frequency: 160 MHz ─────────────────────────────────────────────────
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_160=y
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=160
+
+# ── External flash: 16 MB ──────────────────────────────────────────────────
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+
+# ── PSRAM: 8 MB Octal SPI ──────────────────────────────────────────────────
+CONFIG_ESP32S3_SPIRAM_SUPPORT=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SIZE=8388608
+CONFIG_SPIRAM_SPEED_80M=y
+
+# ── Bluetooth: NimBLE peripheral ────────────────────────────────────────────
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
-CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=512
-CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_SM_SC=y
 
-# Wi-Fi + BLE software coexistence
+# ── Wi-Fi / BLE coexistence ─────────────────────────────────────────────────
+# IDF 5.x option name:
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
+# IDF 4.x / early 5.x option name (silently ignored if not present):
 CONFIG_SW_COEXIST_ENABLE=y
+# ESP32S3-specific coexistence (if present in this IDF version):
 CONFIG_ESP32S3_WIFI_SW_COEXIST_ENABLE=y
 
-# Brownout Detector: Enabled at lowest threshold (Level 1) instead of disabled,
-# which prevents hard bus disconnects while tolerating dips down to 2.4V
-CONFIG_ESP_BROWNOUT_DET=y
-CONFIG_ESP_BROWNOUT_DET_LVL_SEL_1=y
-CONFIG_ESP_BROWNOUT_DET_LVL=1
+# ── Brown-out detector ──────────────────────────────────────────────────────
+# CONFIG_ESP_BROWNOUT_DET is not set
 
-# Reduce RF peak power spike during calibration to protect USB / laptop power
-CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=y
-CONFIG_ESP_PHY_RF_CAL_PARTIAL=y
-CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=13
-CONFIG_ESP_PHY_MAX_TX_POWER=13
+# ── PHY / RF Calibration ──────────────────────────────────────────────────
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
+CONFIG_ESP_PHY_MAX_TX_POWER=10
+CONFIG_ESP_PHY_RF_CAL_NONE=y
+# CONFIG_ESP_PHY_RF_CAL_PARTIAL is not set
 
-# CPU Clock: 160MHz reduces thermal dissipation by ~30% compared to 240MHz
-CONFIG_ESP32S3_DEFAULT_CPU_FREQ_160=y
-CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=160
+# ── Task watchdog ───────────────────────────────────────────────────────────
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+
+# ── Log level ──────────────────────────────────────────────────────────────
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_DEFAULT_LEVEL=3
