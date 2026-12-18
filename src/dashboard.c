@@ -8,6 +8,7 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_http_server.h"
+#include "status_led.h"
 
 static const char *TAG = "DASHBOARD";
 static httpd_handle_t s_server = NULL;
@@ -383,6 +384,32 @@ void stop_web_server(void)
 
 static bool s_wifi_running = false;
 
+static void wifi_station_event_handler(void *arg, esp_event_base_t event_base,
+                                       int32_t event_id, void *event_data)
+{
+    wifi_sta_list_t station_list;
+    esp_err_t err = esp_wifi_ap_get_sta_list(&station_list);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to query SoftAP stations: %s", esp_err_to_name(err));
+        return;
+    }
+
+    status_led_note_wifi_clients(station_list.num);
+    if (event_id == WIFI_EVENT_AP_STACONNECTED) {
+        wifi_event_ap_staconnected_t *event = (wifi_event_ap_staconnected_t *)event_data;
+        ESP_LOGI(TAG, "SoftAP station connected: %02x:%02x:%02x:%02x:%02x:%02x; clients=%d",
+                 event->mac[0], event->mac[1], event->mac[2], event->mac[3],
+                 event->mac[4], event->mac[5], station_list.num);
+    } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
+        wifi_event_ap_stadisconnected_t *event = (wifi_event_ap_stadisconnected_t *)event_data;
+        ESP_LOGI(TAG, "SoftAP station disconnected: %02x:%02x:%02x:%02x:%02x:%02x; clients=%d",
+                 event->mac[0], event->mac[1], event->mac[2], event->mac[3],
+                 event->mac[4], event->mac[5], station_list.num);
+    }
+    (void)arg;
+    (void)event_base;
+}
+
 esp_err_t wifi_init_softap(void)
 {
     ESP_LOGI(TAG, "Initializing Wi-Fi SoftAP (SSID: %s)", WIFI_AP_SSID);
@@ -396,6 +423,19 @@ esp_err_t wifi_init_softap(void)
     ret = esp_event_loop_create_default();
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "esp_event_loop_create_default failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    ret = esp_event_handler_instance_register(WIFI_EVENT, WIFI_EVENT_AP_STACONNECTED,
+                                               wifi_station_event_handler, NULL, NULL);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register SoftAP station connect handler: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    ret = esp_event_handler_instance_register(WIFI_EVENT, WIFI_EVENT_AP_STADISCONNECTED,
+                                               wifi_station_event_handler, NULL, NULL);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register SoftAP station disconnect handler: %s", esp_err_to_name(ret));
         return ret;
     }
 
@@ -455,6 +495,7 @@ void wifi_stop_softap(void)
     if (s_wifi_running) {
         stop_web_server();
         esp_wifi_stop();
+        status_led_note_wifi_clients(0);
         s_wifi_running = false;
         data_model_update_system(false);
         ESP_LOGI(TAG, "Wi-Fi SoftAP & Web Server stopped (BLE connected - thermal power-save active)");

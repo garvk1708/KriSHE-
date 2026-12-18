@@ -136,7 +136,7 @@ static void ble_advertise(void)
         return;
     }
     ESP_LOGI(TAG, "BLE advertising started: %s (Service: 0x%04X)", BLE_DEVICE_NAME, BLE_SVC_UUID_16);
-    status_led_set(STATUS_LED_ADVERTISING);
+    status_led_note_ble(false); /* leave BOOT white; keeps cyan if a Wi-Fi client is present */
 }
 
 static int ble_gap_event(struct ble_gap_event *event, void *arg)
@@ -146,7 +146,7 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE Connect: status=%d", event->connect.status);
         if (event->connect.status == 0) {
             s_conn_handle = event->connect.conn_handle;
-            status_led_set(STATUS_LED_CONNECTED);
+            status_led_note_ble(true);
             /* Turn off Wi-Fi SoftAP and web server to reduce heat and save power while app is connected */
             wifi_stop_softap();
         } else {
@@ -157,7 +157,7 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "BLE Disconnect; reason=%d", event->disconnect.reason);
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-        status_led_set(STATUS_LED_ADVERTISING);
+        status_led_note_ble(false);
         s_notify_enabled = false;
         /* Turn Wi-Fi back on when app disconnects so web dashboard remains accessible */
         wifi_resume_softap();
