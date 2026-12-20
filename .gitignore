@@ -22,3 +22,14 @@ local.properties
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# KiCad
+**/_restore_backup_*/
+**/.history/
+*-backups/
+*.kicad_prl
+*.lck
+fp-info-cache
+kriSHE_Carbon_pcb/*.zip
+kriSHE_Carbon_pcb/*(copy)*.kicad_sch
+kriSHE_Carbon_pcb/untitled.kicad_sch
